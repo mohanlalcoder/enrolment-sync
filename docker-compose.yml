@@ -1,0 +1,64 @@
+
+services:
+  db:
+    image: postgres:16
+    container_name: enrolment-sync-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-Drive2win}
+      POSTGRES_DB: ${DB_NAME:-sync}
+    ports:
+      - "5432:5432"
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: enrolment-sync-api
+    working_dir: /app
+    volumes:
+      - ./:/app
+    ports:
+      - "8000:8000"
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-Drive2win}
+      DB_NAME: ${DB_NAME:-sync}
+    depends_on:
+      db:
+        condition: service_healthy
+    command:
+      - sh
+      - -lc
+      - composer install && php -S 0.0.0.0:8000 -t public
+
+  web:
+    image: node:22
+    container_name: enrolment-sync-web
+    working_dir: /app/web
+    volumes:
+      - ./:/app
+    ports:
+      - "5173:5173"
+    depends_on:
+      - api
+    command:
+      - sh
+      - -lc
+      - npm install && npm run dev -- --host 0.0.0.0
+
+volumes:
+  dbdata:

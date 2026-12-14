@@ -1,0 +1,14 @@
+/vendor/
+/.env
+/.phpunit.cache/
+/.phpunit.result.cache
+
+/web/node_modules/
+/web/dist/
+
+.DS_Store
+Thumbs.db
+
+*.log
+.idea/
+.vscode/
