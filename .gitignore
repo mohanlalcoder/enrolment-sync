@@ -15,3 +15,5 @@ Thumbs.db
 
 /storage/imports/*
 !/storage/imports/.gitkeep
+
+.phpunit.cache/
