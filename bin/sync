@@ -1,0 +1,115 @@
+
+#!/usr/bin/env php
+<?php
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+use App\Core\CsvReader;
+use App\Core\ImportDiffEngine;
+use App\Core\RowValidator;
+use App\Support\DataNormalizer;
+use App\Support\DateParser;
+// use PDO;
+// use Throwable;
+
+function optionValue(array $args, string $option): ?string
+{
+    foreach ($args as $index => $arg) {
+        if ($arg === $option) {
+            return $args[$index + 1] ?? null;
+        }
+
+        if (str_starts_with($arg, $option . '=')) {
+            return substr($arg, strlen($option) + 1);
+        }
+    }
+
+    return null;
+}
+
+$args = array_slice($argv, 1);
+$command = $args[0] ?? null;
+
+if ($command === 'create-schema') {
+    fwrite(STDERR, "Run the schema setup command.\n");
+    exit(1);
+}
+
+if ($command !== 'import') {
+    fwrite(STDERR, "Usage: php bin/sync import --file <csv> [--dry-run] [--format=json|text]\n");
+    exit(1);
+}
+
+$file = optionValue($args, '--file');
+$format = optionValue($args, '--format') ?? 'text';
+
+if (!$file || !in_array($format, ['json', 'text'], true)) {
+    fwrite(STDERR, "A CSV file and a valid format (json or text) are required.\n");
+    exit(1);
+}
+
+try {
+    $pdo = new PDO(
+        sprintf(
+            'pgsql:host=%s;port=%s;dbname=%s',
+            getenv('DB_HOST') ?: 'db',
+            getenv('DB_PORT') ?: '5432',
+            getenv('DB_NAME') ?: 'sync'
+        ),
+        getenv('DB_USER') ?: 'postgres',
+        getenv('DB_PASSWORD') ?: 'Drive2win',
+        [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES => false,
+        ]
+    );
+
+    $reader = new CsvReader();
+
+    $validator = new RowValidator(
+        new DataNormalizer(),
+        new DateParser()
+    );
+
+    $engine = new ImportDiffEngine(
+        $pdo,
+        $reader,
+        $validator
+    );
+
+    $first = true;
+
+    if ($format === 'json') {
+        echo '{"rows":[';
+    }
+
+    foreach ($engine->preview($file) as $row) {
+        if ($format === 'json') {
+            if (!$first) {
+                echo ',';
+            }
+
+            echo json_encode(
+                $row,
+                JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES
+            );
+        } else {
+            printf(
+                "Line %-6d %-10s %s\n",
+                $row['line'],
+                $row['action'],
+                $row['reason']
+            );
+        }
+
+        $first = false;
+    }
+
+    if ($format === 'json') {
+        echo "]}\n";
+    }
+} catch (Throwable $e) {
+    fwrite(STDERR, "Import preview failed: {$e->getMessage()}\n");
+    exit(1);
+}
