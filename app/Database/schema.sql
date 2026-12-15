@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS import_batches (
     conflict_count INTEGER NOT NULL DEFAULT 0,
 
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ,
     applied_at TIMESTAMPTZ
 );
 

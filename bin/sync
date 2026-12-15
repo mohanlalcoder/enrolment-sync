@@ -1,16 +1,19 @@
 
-#!/usr/bin/env php
 <?php
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
 use App\Core\CsvReader;
+use App\Core\ImportApplier;
 use App\Core\ImportDiffEngine;
 use App\Core\RowValidator;
 use App\Support\DataNormalizer;
 use App\Support\DateParser;
-// use PDO;
+use App\Database\Connection;
 // use Throwable;
+
+$args = array_slice($argv, 1);
+$command = $args[0] ?? null;
 
 function optionValue(array $args, string $option): ?string
 {
@@ -27,43 +30,56 @@ function optionValue(array $args, string $option): ?string
     return null;
 }
 
-$args = array_slice($argv, 1);
-$command = $args[0] ?? null;
-
 if ($command === 'create-schema') {
-    fwrite(STDERR, "Run the schema setup command.\n");
-    exit(1);
+    try {
+        $pdo = Connection::get();
+
+        $schemaFile = dirname(__DIR__) . '/app/database/schema.sql';
+
+        if (!is_file($schemaFile)) {
+            throw new RuntimeException('/app/database/schema.sql not found.');
+        }
+
+        $schema = file_get_contents($schemaFile);
+
+        if ($schema === false) {
+            throw new RuntimeException('Could not read schema.sql.');
+        }
+
+        $pdo->exec($schema);
+
+        echo "Database schema created successfully.\n";
+        exit(0);
+    } catch (\Throwable $e) {
+        fwrite(STDERR, "Schema creation failed: {$e->getMessage()}\n");
+        exit(1);
+    }
 }
 
 if ($command !== 'import') {
-    fwrite(STDERR, "Usage: php bin/sync import --file <csv> [--dry-run] [--format=json|text]\n");
+    fwrite(
+        STDERR,
+        "Usage: php bin/sync import --file <csv> [--dry-run] [--format=json|text]\n"
+    );
     exit(1);
 }
 
 $file = optionValue($args, '--file');
 $format = optionValue($args, '--format') ?? 'text';
+$dryRun = in_array('--dry-run', $args, true);
 
-if (!$file || !in_array($format, ['json', 'text'], true)) {
-    fwrite(STDERR, "A CSV file and a valid format (json or text) are required.\n");
+if (!$file || !is_file($file) || !is_readable($file)) {
+    fwrite(STDERR, "Please provide a readable CSV file.\n");
+    exit(1);
+}
+
+if (!in_array($format, ['json', 'text'], true)) {
+    fwrite(STDERR, "Format must be json or text.\n");
     exit(1);
 }
 
 try {
-    $pdo = new PDO(
-        sprintf(
-            'pgsql:host=%s;port=%s;dbname=%s',
-            getenv('DB_HOST') ?: 'db',
-            getenv('DB_PORT') ?: '5432',
-            getenv('DB_NAME') ?: 'sync'
-        ),
-        getenv('DB_USER') ?: 'postgres',
-        getenv('DB_PASSWORD') ?: 'Drive2win',
-        [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            PDO::ATTR_EMULATE_PREPARES => false,
-        ]
-    );
+    $pdo = Connection::get();
 
     $reader = new CsvReader();
 
@@ -78,6 +94,11 @@ try {
         $validator
     );
 
+    $applier = new ImportApplier($pdo);
+
+    // Dry run does not create an import batch or modify real tables.
+    $batchId = $dryRun ? null : $applier->createBatch($file);
+
     $first = true;
 
     if ($format === 'json') {
@@ -85,6 +106,10 @@ try {
     }
 
     foreach ($engine->preview($file) as $row) {
+        if (!$dryRun && $batchId !== null) {
+            $applier->recordPreviewRow($batchId, $row);
+        }
+
         if ($format === 'json') {
             if (!$first) {
                 echo ',';
@@ -109,7 +134,29 @@ try {
     if ($format === 'json') {
         echo "]}\n";
     }
+
+    if (!$dryRun && $batchId !== null) {
+        $summary = $applier->apply($batchId);
+
+        if ($format === 'text') {
+            echo "\nImport completed successfully.\n";
+            echo "Batch ID: {$summary['id']}\n";
+            echo "Total rows: {$summary['total_rows']}\n";
+            echo "Created: {$summary['created_count']}\n";
+            echo "Updated: {$summary['updated_count']}\n";
+            echo "Unchanged: {$summary['unchanged_count']}\n";
+            echo "Skipped: {$summary['skipped_count']}\n";
+            echo "Conflicts: {$summary['conflict_count']}\n";
+        } else {
+            fwrite(
+                STDERR,
+                "Import completed. Batch ID: {$summary['id']}\n"
+            );
+        }
+    } elseif ($format === 'text') {
+        echo "\nDry run completed. No database records were changed.\n";
+    }
 } catch (Throwable $e) {
-    fwrite(STDERR, "Import preview failed: {$e->getMessage()}\n");
+    fwrite(STDERR, "Import failed: {$e->getMessage()}\n");
     exit(1);
 }
