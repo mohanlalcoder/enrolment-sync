@@ -11,8 +11,10 @@ class ImportApplier
     {
     }
 
-    public function createBatch(string $file): string
-    {
+    public function createBatch(
+        string $file,
+        ?string $originalFilename = null
+    ): string {
         $uuid = $this->uuid();
 
         $statement = $this->pdo->prepare(
@@ -31,7 +33,7 @@ class ImportApplier
 
         $statement->execute([
             'id' => $uuid,
-            'filename' => basename($file),
+            'filename' => $originalFilename ?? basename($file),
             'file_sha256' => hash_file('sha256', $file),
             'status' => 'previewed',
         ]);
